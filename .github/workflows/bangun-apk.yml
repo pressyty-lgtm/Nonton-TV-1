@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak proyek dari file zip
+        run: |
+          if [ -f NontonTV.zip ]; then
+            unzip -oq NontonTV.zip
+          else
+            z=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -n "$z" ]; then unzip -oq "$z"; fi
+          fi
+          if [ ! -f NontonTV/settings.gradle.kts ]; then
+            echo "Proyek tidak ditemukan. Pastikan file zip proyek sudah diunggah ke halaman utama repository."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Android SDK sudah terpasang di server GitHub; cukup terima lisensinya.
+      - name: Terima lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        shell: bash
+        working-directory: NontonTV
+        run: gradle assembleDebug --no-daemon --console=plain 2>&1 | tee ../build.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NontonTV-debug-apk
+          path: NontonTV/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Ringkasan error (hanya jika gagal)
+        if: failure()
+        run: |
+          if [ ! -f build.log ]; then echo "Belum ada log build."; exit 0; fi
+          echo "===== BARIS ERROR ====="
+          grep -nE "^e: |error:|What went wrong|FAILURE|Could not|Unresolved|Execution failed" build.log | head -40 || true
+          echo "===== 30 BARIS TERAKHIR ====="
+          tail -n 30 build.log
